@@ -1,0 +1,97 @@
+name: Build Part A APK and Part B EXE
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-part-a-apk:
+    name: Build Part A (Android APK)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Scaffold Android project and apply Part A source
+        run: |
+          flutter create /tmp/free_mirroring --platforms=android --org com.freemirroring --project-name free_mirroring
+          cp flutter_apps/part_a_android/pubspec.yaml /tmp/free_mirroring/pubspec.yaml
+          cp flutter_apps/part_a_android/lib/main.dart /tmp/free_mirroring/lib/main.dart
+          # Ensure local hotspot/LAN socket permissions are present (required by Android even without internet)
+          python3 - <<'EOF'
+          p = "/tmp/free_mirroring/android/app/src/main/AndroidManifest.xml"
+          txt = open(p).read()
+          perms = (
+              '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n'
+          )
+          if "android.permission.INTERNET" not in txt:
+              txt = txt.replace("<application", perms + "    <application", 1)
+          open(p, "w").write(txt)
+          EOF
+
+      - name: Build release APK
+        working-directory: /tmp/free_mirroring
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Upload Part A APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Free-Mirroring-PartA-Android-APK
+          path: /tmp/free_mirroring/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
+  build-part-b-exe:
+    name: Build Part B (Windows EXE)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Scaffold Windows project and apply Part B source
+        shell: pwsh
+        run: |
+          $workDir = "$env:RUNNER_TEMP\free_mirroring_receiver"
+          flutter create $workDir --platforms=windows --org com.freemirroring --project-name free_mirroring_receiver
+          Copy-Item flutter_apps\part_b_windows\pubspec.yaml "$workDir\pubspec.yaml" -Force
+          Copy-Item flutter_apps\part_b_windows\lib\main.dart "$workDir\lib\main.dart" -Force
+          Push-Location $workDir
+          flutter pub get
+          flutter build windows --release
+          Pop-Location
+
+      - name: Zip Windows Release EXE bundle
+        shell: pwsh
+        run: |
+          $releaseDir = "$env:RUNNER_TEMP\free_mirroring_receiver\build\windows\x64\runner\Release"
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath "$env:RUNNER_TEMP\Free-Mirroring-Receiver-Windows.zip" -Force
+
+      - name: Upload Part B Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Free-Mirroring-PartB-Windows-EXE
+          path: ${{ runner.temp }}\Free-Mirroring-Receiver-Windows.zip
+          retention-days: 30
